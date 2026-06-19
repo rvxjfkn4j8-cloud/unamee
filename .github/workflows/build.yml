@@ -1,0 +1,45 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Unzip project
+        run: unzip -o project.zip -d project
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10'
+
+      - name: Generate keystore
+        run: keytool -genkeypair -v -keystore project/release.jks -alias unly -keyalg RSA -keysize 2048 -validity 10000 -storepass unly12345 -keypass unly12345 -dname "CN=Unly, OU=Dev, O=Unly, L=NA, ST=NA, C=NA"
+
+      - name: Build signed release APK
+        working-directory: project
+        env:
+          UNLY_KEYSTORE: ${{ github.workspace }}/project/release.jks
+          UNLY_KS_PASS: unly12345
+          UNLY_KEY_ALIAS: unly
+          UNLY_KEY_PASS: unly12345
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: UnlyOptimization-apk
+          path: project/app/build/outputs/apk/release/app-release.apk
