@@ -1,0 +1,61 @@
+name: Build APK
+
+on:
+  push:
+  workflow_dispatch:   # запуск вручную кнопкой Run workflow
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+
+      - name: Install SDK packages
+        run: sdkmanager "platform-tools" "platforms;android-34" "build-tools;34.0.0"
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.10'
+
+      # Используем готовый keystore из секретов, если он задан,
+      # иначе генерируем временный, чтобы release-APK был подписан и ставился.
+      - name: Prepare keystore
+        run: |
+          if [ -n "${{ secrets.KEYSTORE_BASE64 }}" ]; then
+            echo "${{ secrets.KEYSTORE_BASE64 }}" | base64 -d > release.jks
+            echo "KS_PASS=${{ secrets.KEYSTORE_PASSWORD }}" >> $GITHUB_ENV
+            echo "KEY_ALIAS=${{ secrets.KEY_ALIAS }}" >> $GITHUB_ENV
+            echo "KEY_PASS=${{ secrets.KEY_PASSWORD }}" >> $GITHUB_ENV
+          else
+            keytool -genkeypair -v -keystore release.jks -alias unly \
+              -keyalg RSA -keysize 2048 -validity 10000 \
+              -storepass unly12345 -keypass unly12345 \
+              -dname "CN=Unly Optimization, OU=Dev, O=Unly, L=NA, ST=NA, C=NA"
+            echo "KS_PASS=unly12345" >> $GITHUB_ENV
+            echo "KEY_ALIAS=unly" >> $GITHUB_ENV
+            echo "KEY_PASS=unly12345" >> $GITHUB_ENV
+          fi
+
+      - name: Build signed release APK
+        env:
+          UNLY_KEYSTORE: ${{ github.workspace }}/release.jks
+          UNLY_KS_PASS: ${{ env.KS_PASS }}
+          UNLY_KEY_ALIAS: ${{ env.KEY_ALIAS }}
+          UNLY_KEY_PASS: ${{ env.KEY_PASS }}
+        run: gradle assembleRelease --no-daemon --stacktrace
+
+      - name: Upload APK
+        uses: actions/upload-artifact@v4
+        with:
+          name: UnlyOptimization-apk
+          path: app/build/outputs/apk/release/app-release.apk
